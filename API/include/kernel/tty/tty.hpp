@@ -1,0 +1,245 @@
+#pragma once
+
+#include <atomic.hpp>
+#include <expected.hpp>
+#include <mutex.hpp>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <kernel/KDispatcherHeader.hpp>
+#include <kernel/__core.hpp>
+#include <kernel/fwd/KPtr.hpp>
+#include <kernel/kerror.hpp>
+#include <kernel/mutex.hpp>
+
+namespace kernel::tty {
+
+struct WinSize {
+  uint16_t ws_row{25};
+  uint16_t ws_col{80};
+  uint16_t ws_xpixel{0};
+  uint16_t ws_ypixel{0};
+};
+
+constexpr uint32_t TTY_ISTRIP       = 0x0020;
+constexpr uint32_t TTY_INLCR        = 0x0040;
+constexpr uint32_t TTY_IGNCR        = 0x0080;
+constexpr uint32_t TTY_ICRNL        = 0x0100;
+constexpr uint32_t TTY_OPOST        = 0x0001;
+constexpr uint32_t TTY_ONLCR        = 0x0004;
+constexpr uint32_t TTY_CS5          = 0x0000;
+constexpr uint32_t TTY_CS6          = 0x0010;
+constexpr uint32_t TTY_CS7          = 0x0020;
+constexpr uint32_t TTY_CS8          = 0x0030;
+constexpr uint32_t TTY_CSTOPB       = 0x0040;
+constexpr uint32_t TTY_CREAD        = 0x0080;
+constexpr uint32_t TTY_PARENB       = 0x0100;
+constexpr uint32_t TTY_PARODD       = 0x0200;
+constexpr uint32_t TTY_ISIG         = 0x0001;
+constexpr uint32_t TTY_ICANON       = 0x0002;
+constexpr uint32_t TTY_TERM_ECHO    = 0x0008;
+constexpr uint32_t TTY_ECHOE        = 0x0010;
+constexpr uint32_t TTY_ECHOK        = 0x0020;
+constexpr uint32_t TTY_ECHONL       = 0x0040;
+constexpr uint32_t TTY_ECHOCTL      = 0x0200;
+constexpr uint32_t TTY_IEXTEN       = 0x8000;
+constexpr uint32_t TTY_SPEED_115200 = 17;
+
+// Legacy compact configuration helpers retained for kernel-side callers.
+constexpr uint32_t TTY_ECHO       = 1 << 0;
+constexpr uint32_t TTY_CANONICAL  = 1 << 1;
+constexpr uint32_t TTY_CR_TO_NL   = 1 << 2;
+constexpr uint32_t TTY_NL_TO_CRNL = 1 << 3;
+
+struct TtyConfig {
+  uint32_t inputFlags{TTY_ICRNL};
+  uint32_t outputFlags{TTY_OPOST | TTY_ONLCR};
+  uint32_t controlFlags{TTY_CS8 | TTY_CREAD};
+  uint32_t localFlags{TTY_ICANON | TTY_TERM_ECHO | TTY_ECHOE | TTY_ECHOK | TTY_ECHONL | TTY_IEXTEN};
+  uint32_t inputSpeed{TTY_SPEED_115200};
+  uint32_t outputSpeed{TTY_SPEED_115200};
+  uint8_t eofChar{0x04};
+  uint8_t eolChar{0};
+  uint8_t eraseChar{0x7f};
+  uint8_t killChar{0x15};
+  uint8_t intrChar{0x03};
+  uint8_t quitChar{0x1c};
+  uint8_t startChar{0x11};
+  uint8_t stopChar{0x13};
+  uint8_t minBytes{1};
+  uint8_t readTimeout{0};
+  WinSize size{};
+};
+
+constexpr size_t kDefaultBufferSize = 4096;
+constexpr size_t kMaxEditBufferSize = 1024;
+
+template<typename T, size_t Capacity>
+class RingBuffer {
+  public:
+  static constexpr size_t kCapacity = Capacity;
+
+  constexpr RingBuffer() noexcept = default;
+
+  [[nodiscard]] bool empty() const noexcept { return m_count == 0; }
+  [[nodiscard]] bool full() const noexcept { return m_count == kCapacity; }
+  [[nodiscard]] size_t size() const noexcept { return m_count; }
+  [[nodiscard]] size_t capacity() const noexcept { return kCapacity; }
+  [[nodiscard]] size_t available() const noexcept { return kCapacity - m_count; }
+
+  void clear() noexcept {
+    m_head  = 0;
+    m_tail  = 0;
+    m_count = 0;
+  }
+
+  bool push(const T& item) noexcept {
+    if (m_count == kCapacity) {
+      return false;
+    }
+    m_data[m_tail] = item;
+    m_tail         = (m_tail + 1) % kCapacity;
+    ++m_count;
+    return true;
+  }
+
+  bool pop(T& item) noexcept {
+    if (m_count == 0) {
+      return false;
+    }
+    item   = m_data[m_head];
+    m_head = (m_head + 1) % kCapacity;
+    --m_count;
+    return true;
+  }
+
+  size_t write(const T* src, size_t count) noexcept {
+    size_t written = 0;
+    while (written < count && m_count < kCapacity) {
+      m_data[m_tail] = src[written++];
+      m_tail         = (m_tail + 1) % kCapacity;
+      ++m_count;
+    }
+    return written;
+  }
+
+  size_t read(T* dst, size_t count) noexcept {
+    size_t readCount = 0;
+    while (readCount < count && m_count > 0) {
+      dst[readCount++] = m_data[m_head];
+      m_head           = (m_head + 1) % kCapacity;
+      --m_count;
+    }
+    return readCount;
+  }
+
+  private:
+  T m_data[Capacity]{};
+  size_t m_head{0};
+  size_t m_tail{0};
+  size_t m_count{0};
+};
+
+class KVtty {
+  public:
+  KVtty();
+  ~KVtty() = default;
+
+  KVtty(const KVtty&)            = delete;
+  KVtty& operator=(const KVtty&) = delete;
+
+  // Source endpoint operations
+  // Returns the number of bytes accepted (a short count means the ring was full); InvalidState once either endpoint is closed.
+  kstd::expected<size_t, kstd::error_code> source_write(const uint8_t* src, size_t count);
+  size_t source_read(uint8_t* dst, size_t count);
+  [[nodiscard]] bool source_has_data() const;
+  void close_source();
+  [[nodiscard]] bool is_source_closed() const;
+
+  // Sink endpoint operations
+  kstd::expected<size_t, kstd::error_code> sink_write(const uint8_t* src, size_t count);
+  size_t sink_read(uint8_t* dst, size_t count);
+  // Blocks until data or EOF. Success with transferred == 0 is EOF; any other status is a wait failure.
+  kstd::error_code sink_read_wait(uint8_t* dst, size_t count, size_t& transferred);
+  [[nodiscard]] bool sink_has_data() const;
+  void close_sink();
+  [[nodiscard]] bool is_sink_closed() const;
+  void mark_device_attached();
+  void mark_device_rundown();
+  void mark_device_detached();
+  [[nodiscard]] bool is_device_detached() const;
+
+  // Configuration and window size
+  [[nodiscard]] TtyConfig get_config() const;
+  void set_config(const TtyConfig& config);
+  [[nodiscard]] uint32_t get_flags() const;
+  void set_flags(uint32_t flags);
+  [[nodiscard]] WinSize get_winsize() const;
+  void set_winsize(const WinSize& ws);
+
+  // Line discipline reset / clear
+  void flush();
+
+  // Intrusive reference counting
+  void retain() noexcept {
+    m_refCount.fetch_add(1, kstd::memory_order_relaxed);
+  }
+
+  void release() noexcept {
+    if (m_refCount.fetch_sub(1, kstd::memory_order_acq_rel) == 1) {
+      kstd::atomic_thread_fence(kstd::memory_order_acquire);
+      delete this;
+    }
+  }
+
+  [[nodiscard]] uint32_t ref_count() const noexcept {
+    return m_refCount.load(kstd::memory_order_relaxed);
+  }
+
+  private:
+  kstd::atomic<uint32_t> m_refCount{0};
+  mutable Mutex m_lock;
+  RingBuffer<uint8_t, kDefaultBufferSize> m_sinkInRing;   // Input available for sink to read
+  RingBuffer<uint8_t, kDefaultBufferSize> m_sourceOutRing;// Output available for source to read
+  uint8_t m_editBuffer[kMaxEditBufferSize]{};
+  size_t m_editLen{0};
+
+  TtyConfig m_config{};
+  bool m_sourceClosed{false};
+  bool m_sinkClosed{false};
+  bool m_eofSignaled{false};
+  bool m_deviceDetached{false};
+  bool m_deviceRundown{false};
+  KDispatcherHeader m_inputReady{.signalled = false, .manualReset = true, .waiters = nullptr};
+};
+
+}// namespace kernel::tty
+
+namespace kernel::tty {
+
+struct VttyRefTraits {
+  using base_type = KVtty;
+  template<typename T>
+  constexpr static void inc_ref(T* ref) {
+    if (ref)
+      ref->retain();
+  }
+  template<typename T>
+  constexpr static void dec_ref(T* ref) {
+    if (ref)
+      ref->release();
+  }
+  template<typename T>
+  constexpr static T* release(T* ptr) { return ptr; }
+  template<typename T, typename U>
+  constexpr static bool convertible_to(T*) { return true; }
+};
+
+using VttyPtr = detail::KPtr<KVtty, VttyRefTraits>;
+
+}// namespace kernel::tty
+
+namespace kernel {
+using KVtty   = tty::KVtty;
+using VttyPtr = tty::VttyPtr;
+}// namespace kernel
