@@ -66,7 +66,8 @@ add_custom_command(TARGET kernel POST_BUILD
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/check_exports.py"
         "${CMAKE_READELF}" "$<TARGET_FILE:kernel>"
         "${CMAKE_CURRENT_SOURCE_DIR}/kernel_exports_allowlist.txt"
-        "${UNDOS_ROOT}/kernel/API" "${UNDOS_ROOT}/kernel/KStd/include" "${UNDOS_ROOT}/kernel/Source/src" "${UNDOS_ROOT}/kernel/Components"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../API" "${CMAKE_CURRENT_SOURCE_DIR}/../KStd/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/../Components"
         COMMENT "Checking kernel exports are UNDOS_KERNEL_PUBLIC_V1API"
         VERBATIM)
 

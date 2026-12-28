@@ -4,8 +4,10 @@ The kernel provides the executive, process, memory, I/O, and graphics services.
 Its CMake project also builds the native ELF loader and the network subsystem.
 It produces their images, artifact manifests, and `kernel-headers.zip`.
 
-The source build requires a sibling `undos-abi/` checkout and the i686
-cross-toolchain. From the parent directory, run:
+For standalone development, use the [CLion Docker presets](Docs/CLion.md).
+CMake downloads a pinned ABI when the sibling checkout is absent.
+For an offline source build with a sibling `undos-abi/` checkout, run from
+the parent directory:
 
 ```sh
 docker run --rm --pull always --network=none \

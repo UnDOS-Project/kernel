@@ -1,5 +1,5 @@
 
-add_executable(native_elf_loader loader.cpp "${UNDOS_ROOT}/undos-abi/abi_note.S")
+add_executable(native_elf_loader loader.cpp "${UNDOS_ABI_SOURCE_DIR}/abi_note.S")
 
 target_link_libraries(native_elf_loader PRIVATE KernelUserlandShared)
 
