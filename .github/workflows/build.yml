@@ -34,7 +34,10 @@ jobs:
                 -DCMAKE_TOOLCHAIN_FILE=/src/kernel/cmake/i686-toolchain.cmake
               cmake --build build/ci/kernel --parallel 4
               test -s build/ci/kernel/artifacts-Release.json
+              test -s build/ci/kernel/loader-artifacts-Release.json
               test -s build/ci/kernel/Source/kernel
+              test -s build/ci/kernel/ELoader/native_elf_loader
+              test -s build/ci/kernel/Subsystems/Network/network
               test -s build/ci/kernel/kernel-headers.zip
             '
       - name: Save kernel release assets
@@ -42,6 +45,8 @@ jobs:
         run: |
           mkdir -p dist
           cp workspace/build/ci/kernel/Source/kernel dist/kernel.elf
+          cp workspace/build/ci/kernel/ELoader/native_elf_loader dist/ELoader.elf
+          cp workspace/build/ci/kernel/Subsystems/Network/network dist/network.elf
           cp workspace/build/ci/kernel/kernel-headers.zip dist/
       - if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@v4
@@ -66,5 +71,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: >-
-          gh release create "$GITHUB_REF_NAME" dist/kernel.elf dist/kernel-headers.zip
-          --verify-tag --title "$GITHUB_REF_NAME" --notes "Kernel image and headers."
+          gh release create "$GITHUB_REF_NAME" dist/kernel.elf dist/ELoader.elf dist/network.elf dist/kernel-headers.zip
+          --verify-tag --title "$GITHUB_REF_NAME" --notes "Kernel, loader, network subsystem, and headers."

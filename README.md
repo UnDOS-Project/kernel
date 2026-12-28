@@ -1,8 +1,8 @@
 # UnDOS kernel
 
 The kernel provides the executive, process, memory, I/O, and graphics services.
-Its CMake project produces the kernel image, an artifact manifest, and
-`kernel-headers.zip`.
+Its CMake project also builds the native ELF loader and the network subsystem.
+It produces their images, artifact manifests, and `kernel-headers.zip`.
 
 The source build requires a sibling `undos-abi/` checkout and the i686
 cross-toolchain. From the parent directory, run:
@@ -24,7 +24,8 @@ access in its package settings. Pull requests from forks cannot use a private
 toolchain package; make the package public to build those pull requests. Local
 builds also need registry read access.
 
-Tag builds publish `kernel.elf` and `kernel-headers.zip` to a GitHub release.
+Tag builds publish `kernel.elf`, `ELoader.elf`, `network.elf`, and
+`kernel-headers.zip` to a GitHub release.
 The ZIP contains `API/`, `KStd/`, and `cmake/`. Extract it into a sibling
 `kernel/` directory to build drivers, the HAL, or subsystems without the kernel
 source. These builds also require a compatible sibling `undos-abi/` checkout

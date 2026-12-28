@@ -4,6 +4,7 @@ set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 project(UnDOSKernel VERSION 0.0.1 LANGUAGES C CXX ASM)
 
 include(cmake/Project.cmake)
+include(cmake/AddSubsystem.cmake)
 
 # Kernel threads use a 16 KB stack; flag oversized stack frames at build time.
 target_compile_options(undos_warnings INTERFACE
@@ -15,6 +16,8 @@ add_subdirectory(../undos-abi ABI)
 
 add_subdirectory(Source)
 add_subdirectory(Components)
+add_subdirectory(ELoader)
+add_subdirectory(Subsystems/Network)
 
 file(GLOB_RECURSE kernel_header_package_files CONFIGURE_DEPENDS
         RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -37,8 +40,11 @@ add_custom_target(kernel-headers ALL DEPENDS "${CMAKE_BINARY_DIR}/kernel-headers
 
 # Image assembly consumes this manifest, never guesses paths in CMake build trees.
 set(artifacts "")
+get_property(network_filename GLOBAL PROPERTY UNDOS_SUBSYSTEM_network_FILE)
+get_property(network_start GLOBAL PROPERTY UNDOS_SUBSYSTEM_network_START)
 foreach (entry IN ITEMS
-        "kernel|boot/kernel.elf")
+        "kernel|boot/kernel.elf"
+        "network|System/Subsys/${network_filename}")
     string(REPLACE "|" ";" pair "${entry}")
     list(GET pair 0 target)
     list(GET pair 1 destination)
@@ -47,4 +53,6 @@ foreach (entry IN ITEMS
 endforeach ()
 list(JOIN artifacts ",\n" artifacts_json)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/artifacts-$<CONFIG>.json"
-        CONTENT "{ \"files\": {${artifacts_json}}, \"subsystems\": [] }\n")
+        CONTENT "{ \"files\": {${artifacts_json}}, \"subsystems\": [\"network:${network_start}:/System/Subsys/${network_filename}\"] }\n")
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/loader-artifacts-$<CONFIG>.json"
+        CONTENT "{ \"files\": {\"System/ELoader.elf\": \"$<TARGET_FILE:native_elf_loader>\"} }\n")
