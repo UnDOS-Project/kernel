@@ -16,14 +16,41 @@ Mutex g_sceneLock;
 DisplayChangedFn g_displayChanged{nullptr};
 uint32_t g_drawHold{0};
 
+constexpr uint16_t kSystem7Data[16] = {
+    0x8000, 0xC000, 0xA000, 0x9000, 0x8800, 0x8400, 0x8200, 0x8100,
+    0x8080, 0x8040, 0x8020, 0x8010, 0x8008, 0x8004, 0x0002, 0x0001};
+constexpr uint16_t kSystem7Mask[16] = {
+    0xC000, 0xE000, 0xF000, 0xF800, 0xFC00, 0xFE00, 0xFF00, 0xFF80,
+    0xFFC0, 0xFFE0, 0xFFF0, 0xFFF8, 0xFFFC, 0xFFFE, 0x7FFC, 0x3FFC};
+
+constexpr CursorShape system7_cursor() noexcept {
+  CursorShape shape{.width = 16, .height = 16, .hotX = 1, .hotY = 1};
+  for (uint32_t y = 0; y < 16; ++y) {
+    shape.andRows[y] = UINT32_MAX;
+    for (uint32_t x = 0; x < 16; ++x) {
+      const uint16_t bit = static_cast<uint16_t>(1u << (15 - x));
+      if (!(kSystem7Mask[y] & bit))
+        continue;
+      const uint32_t pixel = 1u << (31 - x);
+      shape.andRows[y] &= ~pixel;
+      if (!(kSystem7Data[y] & bit))
+        shape.xorRows[y] |= pixel;
+    }
+  }
+  return shape;
+}
+
+constexpr CursorShape kSystem7Cursor = system7_cursor();
+
 struct Cursor {
   int32_t x{0}, y{0};
   bool enabled{false}, drawn{false};
   bool hidden{false};
   bool adapterSaved{false};
+  CursorShape shape{kSystem7Cursor};
   Rect savedRect{};
-  uint8_t saved[9 * 9 * 4]{};
-  uint32_t nativeSaved[9 * 9]{};
+  uint8_t saved[32 * 32 * 4]{};
+  uint32_t nativeSaved[32 * 32]{};
   KObjectPtr<KSurface> surface;
   KObjectPtr<KGraphicsAdapter> adapter;
 } g_cursor;
@@ -119,7 +146,12 @@ void cursor_draw(const Rect &extra) noexcept {
   const auto &surface = display->surface;
   const auto bytes = pixel_bytes(*surface);
   const Rect screen = bounds_of(*display);
-  const auto r = Rect{.left = g_cursor.x - 4, .top = g_cursor.y - 4, .right = g_cursor.x + 5, .bottom = g_cursor.y + 5}.Intersect(screen);
+  const auto &shape = g_cursor.shape;
+  const int32_t originX = g_cursor.x - static_cast<int32_t>(shape.hotX);
+  const int32_t originY = g_cursor.y - static_cast<int32_t>(shape.hotY);
+  const auto r = Rect{.left = originX, .top = originY,
+                      .right = originX + static_cast<int32_t>(shape.width),
+                      .bottom = originY + static_cast<int32_t>(shape.height)}.Intersect(screen);
   const Rect damage = extra.Empty() ? r : r.Union(extra);
   if (r.Empty()) {
     if (!damage.Empty())
@@ -160,14 +192,40 @@ void cursor_draw(const Rect &extra) noexcept {
   g_cursor.adapter = adapter;
   g_cursor.savedRect = r;
   g_cursor.drawn = true;
-  const Rect shapes[] = {{.left = g_cursor.x - 4, .top = g_cursor.y - 1, .right = g_cursor.x + 5, .bottom = g_cursor.y + 2},
-                         {.left = g_cursor.x - 1, .top = g_cursor.y - 4, .right = g_cursor.x + 2, .bottom = g_cursor.y + 5},
-                         {.left = g_cursor.x - 3, .top = g_cursor.y, .right = g_cursor.x + 4, .bottom = g_cursor.y + 1},
-                         {.left = g_cursor.x, .top = g_cursor.y - 3, .right = g_cursor.x + 1, .bottom = g_cursor.y + 4}};
-  for (uint32_t i = 0; i < 4; ++i) {
-    const auto c = shapes[i].Intersect(screen);
-    if (!c.Empty())
-      (void) fill_rect_palette_index_locked(display, c.left, c.top, c.right - c.left, c.bottom - c.top, i < 2 ? 0 : 15, FillMode::Auto);
+  auto *base = packed ? surface->backing->directAddress.as_ptr<uint8_t>() : nullptr;
+  for (int32_t y = r.top; y < r.bottom; ++y) {
+    const uint32_t sy = static_cast<uint32_t>(y - originY);
+    const uint32_t andRow = shape.andRows[sy];
+    const uint32_t xorRow = shape.xorRows[sy];
+    for (int32_t x = r.left; x < r.right;) {
+      const uint32_t sx = static_cast<uint32_t>(x - originX);
+      const uint32_t bit = 1u << (31 - sx);
+      const bool andBit = (andRow & bit) != 0;
+      const bool xorBit = (xorRow & bit) != 0;
+      const uint32_t pixelType = andBit ? (xorBit ? 3u : 0u) : (xorBit ? 2u : 1u);
+      int32_t end = x + 1;
+      while (end < r.right) {
+        const uint32_t nextBit = 1u << (31 - static_cast<uint32_t>(end - originX));
+        const bool nextAnd = (andRow & nextBit) != 0;
+        const bool nextXor = (xorRow & nextBit) != 0;
+        const uint32_t nextType = nextAnd ? (nextXor ? 3u : 0u) : (nextXor ? 2u : 1u);
+        if (nextType != pixelType)
+          break;
+        ++end;
+      }
+      if (pixelType == 1 || pixelType == 2 || (pixelType == 3 && !packed))
+        (void) fill_rect_palette_index_locked(display, x, y, end - x, 1,
+                                              pixelType == 2 ? 15u : 0u, FillMode::Auto);
+      else if (pixelType == 3) {
+        for (int32_t px = x; px < end; ++px) {
+          const size_t offset = static_cast<size_t>(y) * static_cast<size_t>(surface->pitch) +
+                                static_cast<size_t>(px) * bytes;
+          for (uint32_t b = 0; b < bytes; ++b)
+            base[offset + b] = static_cast<uint8_t>(~base[offset + b]);
+        }
+      }
+      x = end;
+    }
   }
   present(display, damage);
 }
@@ -232,6 +290,21 @@ void SetCursorPosition(int32_t x, int32_t y) noexcept {
   g_cursor.x = x;
   g_cursor.y = y;
   g_cursor.enabled = true;
+  cursor_draw(restored);
+}
+
+void SetCursorShape(const CursorShape *shape) noexcept {
+  SceneGuard scene;
+  Rect restored{};
+  if (cursor_saved()) {
+    restored = g_cursor.savedRect;
+    cursor_restore(false);
+  }
+  if (shape && shape->width >= 1 && shape->width <= 32 && shape->height >= 1 && shape->height <= 32 &&
+      shape->hotX < shape->width && shape->hotY < shape->height)
+    g_cursor.shape = *shape;
+  else
+    g_cursor.shape = kSystem7Cursor;
   cursor_draw(restored);
 }
 

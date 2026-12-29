@@ -2,6 +2,7 @@
 #pragma once
 
 #include <kernel/__core.hpp>
+#include <kernel/gfx/screen.hpp>
 #include <kernel/user/msgring.hpp>
 #include <kernel/gfx/dc_fwd.hpp>
 #include <kernel/gfx/region.hpp>
@@ -16,6 +17,12 @@ constexpr uint32_t kWindowTitleLen = 64;
 
 using Ring = user::MessageRing<kQueueSize, user::kMsgMouseMove>;
 
+enum class CursorMode : uint32_t {
+  Default = 0,
+  Custom = 1,
+  None = 2,
+};
+
 // One per thread that owns windows or pumps messages; one allocation per
 // thread, none per message.
 struct MessageQueue {
@@ -26,6 +33,9 @@ struct MessageQueue {
   // ShowCursor display count (Windows 2000: per thread). Negative hides the
   // pointer while it is over, or captured by, a window of this thread.
   int32_t cursorCount{0};
+  CursorMode cursorMode{CursorMode::Default};
+  gfx::CursorShape cursorShape{};
+  uint32_t cursorSerial{0};
   MessageQueue *next{nullptr};
 };
 

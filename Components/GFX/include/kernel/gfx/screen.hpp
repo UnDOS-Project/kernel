@@ -27,8 +27,20 @@ namespace kernel::gfx {
 
 using ScreenRect = user::URect;
 
+// Monochrome software cursor. Bit 31 is the leftmost pixel in each row;
+// AND=1/XOR=0 is transparent, AND=0/XOR=0 is black, AND=0/XOR=1 is white,
+// and AND=1/XOR=1 inverts the destination where packed pixels are available.
+struct CursorShape {
+  uint32_t width{0}, height{0};
+  uint32_t hotX{0}, hotY{0};
+  uint32_t andRows[32]{};
+  uint32_t xorRows[32]{};
+};
+
 // Software cursor on the active display.
 void SetCursorPosition(int32_t x, int32_t y) noexcept;
+// Copies `shape`; null selects the built-in System 7 arrow.
+void SetCursorShape(const CursorShape *shape) noexcept;
 // Shows or hides the software cursor. Mechanism only: the desktop subsystem
 // decides when. Survives display changes.
 void SetCursorVisible(bool visible) noexcept;

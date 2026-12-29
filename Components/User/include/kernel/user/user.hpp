@@ -384,6 +384,12 @@ URect get_clip_cursor() noexcept;
 // Adds +1 or -1 to the calling thread's display count and returns the new
 // count. Errors: the ensure_current_queue errors.
 kstd::expected<int32_t, kstd::error_code> show_cursor(bool show) noexcept;
+// Selects the calling thread's cursor. `mode` is 0 (default), 1 (custom), or
+// 2 (hidden). Custom planes are Windows AND/XOR bitmaps, row-aligned to WORDs.
+kstd::error_code set_cursor_shape(uint32_t mode, uint32_t hotX, uint32_t hotY,
+                                  uint32_t width, uint32_t height,
+                                  kstd::span<const uint8_t> andMask,
+                                  kstd::span<const uint8_t> xorMask) noexcept;
 
 // System palette (palette.cpp). The caller must own `hwnd`; the logical
 // palette (0x00RRGGBB, at most 256 entries) is stored for its root window.

@@ -14,9 +14,15 @@ callback and an Executive process-exit notifier, then starts a high-priority
 raw-input worker. The worker consumes keyboard and mouse events, routes them to
 windows, and handles focus, capture, menus, and window move/resize gestures.
 `rawinput.cpp` also owns the cursor position, the cursor clip and its owner
-process, and the per-thread `ShowCursor` display count (USER `430`–`434`).
-It moves and hides the on-screen pointer through `gfx::SetCursorPosition` and
-`gfx::SetCursorVisible`. See [SDK](../../../Docs/SDK.md#cursor-position-clip-and-visibility).
+process, the per-thread `ShowCursor` display count, and each queue's cursor
+mode and monochrome shape (USER `430`–`434`, `438`). It selects the shape for
+the window under the pointer (mouse capture first), copies it into GFX, and
+moves or hides the pointer through `gfx::SetCursorPosition` and
+`gfx::SetCursorVisible`. The default shape is the System 7-style arrow; custom
+AND/XOR cursors are limited to 32 by 32 pixels. Class `hCursor` and
+`WM_SETCURSOR` are not implemented. The exact arrow match and adapter invert
+behavior are `NOT_YET_VERIFIED`. See
+[SDK](../../../Docs/SDK.md#cursor-position-clip-visibility-and-shape).
 
 Window classes and windows are process-owned; window handles encode a table
 index and generation to reject stale handles. The subsystem validates window

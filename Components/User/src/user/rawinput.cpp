@@ -23,7 +23,9 @@ struct InputState {
   URect clip{};
   const KProcessObject *clipOwner{nullptr};
   bool cursorHidden{false};// last visibility handed to GFX
+  uint32_t cursorShapeSerial{0};
 } g_input;
+uint32_t g_cursorShapeSerial{0};
 
 URect cursor_bounds_locked() noexcept {
   return cursor_bounds(screen_rect(), g_input.clipOwner ? &g_input.clip : nullptr);
@@ -33,11 +35,17 @@ URect cursor_bounds_locked() noexcept {
 // thread whose ShowCursor count is negative.
 void update_cursor_visibility_locked() noexcept {
   const auto *target = mouse_target_locked(g_input.mouseX, g_input.mouseY);
-  const bool hide = target && target->queue && target->queue->cursorCount < 0;
-  if (hide == g_input.cursorHidden)
-    return;
-  g_input.cursorHidden = hide;
-  gfx::SetCursorVisible(!hide);
+  const auto *queue = target ? target->queue : nullptr;
+  const uint32_t serial = queue ? queue->cursorSerial : 0;
+  if (serial != g_input.cursorShapeSerial) {
+    gfx::SetCursorShape(queue && queue->cursorMode == CursorMode::Custom ? &queue->cursorShape : nullptr);
+    g_input.cursorShapeSerial = serial;
+  }
+  const bool hide = queue && (queue->cursorCount < 0 || queue->cursorMode == CursorMode::None);
+  if (hide != g_input.cursorHidden) {
+    g_input.cursorHidden = hide;
+    gfx::SetCursorVisible(!hide);
+  }
 }
 
 uint32_t packed_point(const KWindowObject &window) noexcept {
@@ -469,5 +477,53 @@ kstd::expected<int32_t, kstd::error_code> show_cursor(bool show) noexcept {
     count += show ? 1 : -1;
   update_cursor_visibility_locked();
   return count;
+}
+
+kstd::error_code set_cursor_shape(uint32_t mode, uint32_t hotX, uint32_t hotY,
+                                  uint32_t width, uint32_t height,
+                                  kstd::span<const uint8_t> andMask,
+                                  kstd::span<const uint8_t> xorMask) noexcept {
+  if (mode > static_cast<uint32_t>(CursorMode::None))
+    return KernelError::InvalidArgument;
+  gfx::CursorShape shape{};
+  if (mode == static_cast<uint32_t>(CursorMode::Custom)) {
+    if (width < 1 || width > 32 || height < 1 || height > 32 || hotX >= width || hotY >= height)
+      return KernelError::InvalidArgument;
+    const uint32_t rowBytes = ((width + 15) / 16) * 2;
+    const size_t planeBytes = static_cast<size_t>(rowBytes) * height;
+    if (andMask.size() != planeBytes || xorMask.size() != planeBytes)
+      return KernelError::InvalidArgument;
+    shape.width = width;
+    shape.height = height;
+    shape.hotX = hotX;
+    shape.hotY = hotY;
+    for (uint32_t y = 0; y < height; ++y) {
+      for (uint32_t x = 0; x < width; ++x) {
+        const uint8_t bit = static_cast<uint8_t>(0x80u >> (x & 7));
+        const size_t byte = static_cast<size_t>(y) * rowBytes + x / 8;
+        const uint32_t pixel = 1u << (31 - x);
+        if (andMask[byte] & bit)
+          shape.andRows[y] |= pixel;
+        if (xorMask[byte] & bit)
+          shape.xorRows[y] |= pixel;
+      }
+    }
+  }
+
+  if (const auto status = ensure_current_queue())
+    return status;
+  Guard guard;
+  const auto queue = queue_for_current_locked();
+  if (!queue)
+    return queue.error();
+  auto &target = **queue;
+  target.cursorMode = static_cast<CursorMode>(mode);
+  if (mode == static_cast<uint32_t>(CursorMode::Custom))
+    target.cursorShape = shape;
+  if (++g_cursorShapeSerial == 0)
+    ++g_cursorShapeSerial;
+  target.cursorSerial = g_cursorShapeSerial;
+  update_cursor_visibility_locked();
+  return {};
 }
 }// namespace kernel::user

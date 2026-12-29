@@ -326,6 +326,13 @@ kstd::error_code handle_ShowCursor_V1(__KRN_USER_SHOWCURSOR_V1 &&args) {
   return {};
 }
 
+kstd::error_code handle_SetCursorShape_V1(__KRN_USER_SETCURSORSHAPE_V1 &&args) {
+  const kstd::span<const uint8_t> andMask{args.andMask.get(), args.andMask.size()};
+  const kstd::span<const uint8_t> xorMask{args.xorMask.get(), args.xorMask.size()};
+  return set_cursor_shape(args.mode, args.hotX, args.hotY, args.width, args.height,
+                          andMask, xorMask);
+}
+
 kstd::error_code handle_RealizePalette_V1(__KRN_USER_REALIZEPALETTE_V1 &&args) {
   args.mapped = 0;
   if (args.background > 1) return kernel::KernelError::InvalidArgument;
