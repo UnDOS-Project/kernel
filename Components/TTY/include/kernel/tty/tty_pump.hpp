@@ -4,6 +4,6 @@
 
 namespace kernel::tty::detail {
 
-kstd::error_code StartPumpThread() noexcept;
+void StartPumpThread() noexcept;
 
 } // namespace kernel::tty::detail

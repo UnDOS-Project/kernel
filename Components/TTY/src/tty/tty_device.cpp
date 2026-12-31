@@ -32,11 +32,11 @@ struct DrainResult {
   kstd::error_code status{};
 };
 
-DrainResult DrainSourceToDevice(const kernel::tty::VttyPtr &vtty,
+DrainResult DrainSourceToDevice(const kernel::tty::VttyPtr& vtty,
                                 kernel::KDeviceId device,
-                                AttachedPair &pair);
+                                AttachedPair& pair);
 
-void tty_pump_thread(void *) {
+void tty_pump_thread(void*) {
   for (;;) {
     KE_TTY_PumpAllAttachedDevices();
     const auto status = KE_SCHED_WaitForHeader(s_pumpWake, kstd::chrono::milliseconds(10));
@@ -49,15 +49,19 @@ void tty_pump_thread(void *) {
 }// namespace
 
 namespace kernel::tty::detail {
-kstd::error_code StartPumpThread() noexcept {
+void StartPumpThread() noexcept {
   const auto worker = KE_SCHED_CreateThread(
-      kernel::cfunc<void(void *)>(&tty_pump_thread), nullptr, ThreadPriority::Normal);
-  return worker ? KernelError::Success : worker.error();
+      kernel::cfunc<void(void*)>(&tty_pump_thread), nullptr, ThreadPriority::Normal);
+
+  if (!worker) {
+    KE_Print("Failed to create TTY pump thread: {}", worker.error().message());
+    HAL_PLATFORM_Panic("Failed to create TTY pump thread", __FILE__, __LINE__);
+  }
 }
 }// namespace kernel::tty::detail
 
 UNDOS_KERNEL_API_DEF kstd::expected<kernel::tty::TtyPair, kstd::error_code> KE_TTY_CreatePair(
-    const kstd::string_view &namePrefix) noexcept {
+    const kstd::string_view& namePrefix) noexcept {
 
   kernel::tty::TtyPair pair;
   pair.vtty = kernel::tty::VttyPtr(new kernel::tty::KVtty());
@@ -76,49 +80,48 @@ UNDOS_KERNEL_API_DEF kstd::expected<kernel::tty::TtyPair, kstd::error_code> KE_T
   if (!sink)
     return kstd::unexpected(sink.error());
 
-  pair.source = kstd::move(*source);
-  pair.sink = kstd::move(*sink);
+  pair.source       = kstd::move(*source);
+  pair.sink         = kstd::move(*sink);
   pair.source->vtty = pair.vtty;
-  pair.sink->vtty = pair.vtty;
+  pair.sink->vtty   = pair.vtty;
   return pair;
 }
 
 namespace {
-kstd::error_code BeginAttachmentRundown(AttachedPair &pair) {
+kstd::error_code BeginAttachmentRundown(AttachedPair& pair) {
   pair.rundown = true;
   pair.vtty->mark_device_rundown();
   return {};
 }
 
-void ForgetAttachment(AttachedPair &pair) {
+void ForgetAttachment(AttachedPair& pair) {
   pair.pendingOffset = 0;
   pair.pendingLength = 0;
-  pair.pendingError = {};
+  pair.pendingError  = {};
   pair.vtty->mark_device_detached();
-  pair.vtty = nullptr;
-  pair.device = kernel::InvalidDeviceId;
+  pair.vtty    = nullptr;
+  pair.device  = kernel::InvalidDeviceId;
   pair.rundown = false;
 }
 }// namespace
 
 UNDOS_KERNEL_API_DEF kstd::error_code KE_TTY_AttachDevice(
-    const kernel::tty::VttyPtr &vtty,
-    const kernel::KDevicePtr<kernel::KDevice> &device) noexcept {
+    const kernel::tty::VttyPtr& vtty,
+    const kernel::KDevicePtr<kernel::KDevice>& device) noexcept {
   if (!vtty || !device)
     return kernel::KernelError::InvalidArgument;
   size_t discarded = 0;
   {
     kstd::unique_lock pumpLock(s_pumpLock);
-    AttachedPair *pair = nullptr;
-    AttachedPair *available = nullptr;
+    AttachedPair* pair      = nullptr;
+    AttachedPair* available = nullptr;
     bool alreadyAttached;
     {
       kstd::unique_lock lock(s_attachLock);
-      for (auto &candidate: s_attachedPairs) {
+      for (auto& candidate: s_attachedPairs) {
         if (candidate.vtty.get() == vtty.get())
           pair = &candidate;
-        if (candidate.vtty && candidate.vtty.get() != vtty.get() &&
-            candidate.device == device->id) {
+        if (candidate.vtty && candidate.vtty.get() != vtty.get() && candidate.device == device->id) {
           return kernel::KernelError::ResourceConflict;
         }
         if (!candidate.vtty && !available)
@@ -129,7 +132,7 @@ UNDOS_KERNEL_API_DEF kstd::error_code KE_TTY_AttachDevice(
         if (const auto status = BeginAttachmentRundown(*pair); status)
           return status;
         if (pair->pendingError) {
-          const auto status = pair->pendingError;
+          const auto status  = pair->pendingError;
           pair->pendingError = {};
           return status;
         }
@@ -151,9 +154,9 @@ UNDOS_KERNEL_API_DEF kstd::error_code KE_TTY_AttachDevice(
       } else {
         pair = available;
       }
-      pair->vtty = vtty;
-      pair->device = device->id;
-      pair->rundown = false;
+      pair->vtty         = vtty;
+      pair->device       = device->id;
+      pair->rundown      = false;
       pair->pendingError = {};
       vtty->mark_device_attached();
     }
@@ -165,15 +168,15 @@ UNDOS_KERNEL_API_DEF kstd::error_code KE_TTY_AttachDevice(
 }
 
 UNDOS_KERNEL_API_DEF kstd::error_code KE_TTY_TryDetachDevice(
-    const kernel::tty::VttyPtr &vtty) noexcept {
+    const kernel::tty::VttyPtr& vtty) noexcept {
   if (!vtty)
     return kernel::KernelError::InvalidArgument;
   {
     kstd::unique_lock pumpLock(s_pumpLock);
-    AttachedPair *pair = nullptr;
+    AttachedPair* pair = nullptr;
     {
       kstd::unique_lock lock(s_attachLock);
-      for (auto &candidate: s_attachedPairs)
+      for (auto& candidate: s_attachedPairs)
         if (candidate.vtty.get() == vtty.get()) {
           pair = &candidate;
           break;
@@ -183,7 +186,7 @@ UNDOS_KERNEL_API_DEF kstd::error_code KE_TTY_TryDetachDevice(
       if (const auto status = BeginAttachmentRundown(*pair); status)
         return status;
       if (pair->pendingError) {
-        const auto status = pair->pendingError;
+        const auto status  = pair->pendingError;
         pair->pendingError = {};
         return status;
       }
@@ -201,19 +204,19 @@ UNDOS_KERNEL_API_DEF kstd::error_code KE_TTY_TryDetachDevice(
 }
 
 UNDOS_KERNEL_API_DEF void KE_TTY_DetachDevice(
-    const kernel::tty::VttyPtr &vtty) noexcept {
+    const kernel::tty::VttyPtr& vtty) noexcept {
   if (const auto status = KE_TTY_TryDetachDevice(vtty); status) {
     KE_Print("TTY detach retained the attachment after rundown failed: {}",
              status.message());
   }
 }
 
-UNDOS_KERNEL_API_DEF kernel::KDeviceId KE_TTY_GetAttachedDevice(const kernel::tty::VttyPtr &vtty) noexcept {
+UNDOS_KERNEL_API_DEF kernel::KDeviceId KE_TTY_GetAttachedDevice(const kernel::tty::VttyPtr& vtty) noexcept {
   if (!vtty)
     return kernel::InvalidDeviceId;
   kstd::unique_lock lock(s_attachLock);
 
-  for (auto &s_attachedPair: s_attachedPairs) {
+  for (auto& s_attachedPair: s_attachedPairs) {
     if (s_attachedPair.vtty.get() == vtty.get()) {
       return s_attachedPair.device;
     }
@@ -221,12 +224,12 @@ UNDOS_KERNEL_API_DEF kernel::KDeviceId KE_TTY_GetAttachedDevice(const kernel::tt
   return kernel::InvalidDeviceId;
 }
 
-UNDOS_KERNEL_API_DEF kernel::tty::VttyPtr KE_TTY_GetDeviceVtty(const kernel::KDevicePtr<kernel::KDevice> &device) noexcept {
+UNDOS_KERNEL_API_DEF kernel::tty::VttyPtr KE_TTY_GetDeviceVtty(const kernel::KDevicePtr<kernel::KDevice>& device) noexcept {
   if (!device)
     return nullptr;
   kstd::unique_lock lock(s_attachLock);
 
-  for (auto &s_attachedPair: s_attachedPairs) {
+  for (auto& s_attachedPair: s_attachedPairs) {
     if (s_attachedPair.device && s_attachedPair.device == device->id) {
       return s_attachedPair.vtty;
     }
@@ -235,9 +238,9 @@ UNDOS_KERNEL_API_DEF kernel::tty::VttyPtr KE_TTY_GetDeviceVtty(const kernel::KDe
 }
 
 namespace {
-DrainResult DrainSourceToDevice(const kernel::tty::VttyPtr &vtty,
+DrainResult DrainSourceToDevice(const kernel::tty::VttyPtr& vtty,
                                 kernel::KDeviceId device,
-                                AttachedPair &pair) {
+                                AttachedPair& pair) {
   DrainResult result;
   for (;;) {
     if (pair.pendingOffset == pair.pendingLength) {
@@ -247,8 +250,8 @@ DrainResult DrainSourceToDevice(const kernel::tty::VttyPtr &vtty,
         break;
     }
     const size_t remaining = pair.pendingLength - pair.pendingOffset;
-    size_t written = 0;
-    const auto status = KE_IO_WriteDevice(
+    size_t written         = 0;
+    const auto status      = KE_IO_WriteDevice(
         device, 0,
         kstd::span<const uint8_t>(pair.pending + pair.pendingOffset,
                                   remaining),
@@ -273,12 +276,12 @@ DrainResult DrainSourceToDevice(const kernel::tty::VttyPtr &vtty,
 }// namespace
 
 namespace kernel::tty::detail {
-kstd::error_code CheckDeviceAdmission(const VttyPtr &vtty) noexcept {
+kstd::error_code CheckDeviceAdmission(const VttyPtr& vtty) noexcept {
   if (!vtty)
     return KernelError::InvalidArgument;
   kstd::unique_lock pumpLock(s_pumpLock);
   kstd::unique_lock lock(s_attachLock);
-  for (const auto &pair: s_attachedPairs) {
+  for (const auto& pair: s_attachedPairs) {
     if (pair.vtty.get() == vtty.get()) {
       if (pair.rundown)
         return KernelError::WouldBlock;
@@ -292,14 +295,14 @@ kstd::error_code CheckDeviceAdmission(const VttyPtr &vtty) noexcept {
 
 }// namespace kernel::tty::detail
 
-UNDOS_KERNEL_API_DEF size_t KE_TTY_PumpDevice(const kernel::tty::VttyPtr &vtty) noexcept {
+UNDOS_KERNEL_API_DEF size_t KE_TTY_PumpDevice(const kernel::tty::VttyPtr& vtty) noexcept {
   if (!vtty)
     return 0;
   kstd::unique_lock pumpLock(s_pumpLock);
-  AttachedPair *pair = nullptr;
+  AttachedPair* pair = nullptr;
   {
     kstd::unique_lock lock(s_attachLock);
-    for (auto &candidate: s_attachedPairs) {
+    for (auto& candidate: s_attachedPairs) {
       if (candidate.vtty.get() == vtty.get()) {
         pair = &candidate;
         break;
@@ -314,8 +317,7 @@ UNDOS_KERNEL_API_DEF size_t KE_TTY_PumpDevice(const kernel::tty::VttyPtr &vtty) 
 
   const auto drain = DrainSourceToDevice(vtty, device, *pair);
   totalActivity += drain.transferred;
-  if (drain.status && drain.status != kernel::KernelError::WouldBlock &&
-      !pair->pendingError)
+  if (drain.status && drain.status != kernel::KernelError::WouldBlock && !pair->pendingError)
     pair->pendingError = drain.status;
   if (pair->rundown)
     return totalActivity;
@@ -331,8 +333,7 @@ UNDOS_KERNEL_API_DEF size_t KE_TTY_PumpDevice(const kernel::tty::VttyPtr &vtty) 
 
     const auto echo = DrainSourceToDevice(vtty, device, *pair);
     totalActivity += echo.transferred;
-    if (echo.status && echo.status != kernel::KernelError::WouldBlock &&
-        !pair->pendingError)
+    if (echo.status && echo.status != kernel::KernelError::WouldBlock && !pair->pendingError)
       pair->pendingError = echo.status;
   }
 
@@ -346,7 +347,7 @@ UNDOS_KERNEL_API_DEF void KE_TTY_PumpAllAttachedDevices() noexcept {
   {
     kstd::unique_lock pumpLock(s_pumpLock);
     kstd::unique_lock lock(s_attachLock);
-    for (auto &s_attachedPair: s_attachedPairs) {
+    for (auto& s_attachedPair: s_attachedPairs) {
       if (s_attachedPair.vtty && s_attachedPair.device) {
         activeVttys[count] = s_attachedPair.vtty;
         ++count;

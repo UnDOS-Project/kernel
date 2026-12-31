@@ -427,9 +427,9 @@ kernel::IoSubmitResult SubmitFlight(
   req->handle       = slot.handle;
   req->device       = acquired.Id();
   req->requestFlags = flags;
-  
+
   fill(*req);
-  
+
   slot.deviceId    = acquired.Id();
   slot.maxTransfer = maxTransfer;
   slot.device      = kstd::move(acquired);
@@ -575,13 +575,16 @@ kstd::error_code SubmitAndWait(const kernel::KDevicePtr<kernel::KDevice>& device
 }
 }// namespace
 
-kstd::error_code kernel::io::InitFlights() noexcept {
+void kernel::io::InitFlights() noexcept {
   auto worker = KE_SCHED_CreateThread(&CompletionWorker, nullptr, ThreadPriority::Normal);
-  if (!worker) return worker.error();
+  if (!worker) {
+    KE_Print("Failed to create IO completion thread: {}", worker.error().message());
+    HAL_PLATFORM_Panic("Failed to create IO completion thread", __FILE__, __LINE__);
+  }
+
   s_completionThread = kstd::move(*worker);
   IrqSpinLockGuard guard(s_flightLock);
   s_acceptFlights = true;
-  return {};
 }
 
 uint32_t kernel::io::FlightSlotCount() noexcept {
@@ -635,10 +638,12 @@ void kernel::io::ConfigureFlightTable() noexcept {
   const auto key = KE_CM_OpenKey(*localMachine, "CurrentControlSet/System/IO/FlightSlots");
   if (!key) return;// Not configured: keep the boot table.
   const auto value = KE_CM_GetKeyValueUInt32(*key);
+  
   if (!value) {
     KE_Print("IO: System\\IO\\FlightSlots is not a UInt32: {}", value.error().message());
     return;
   }
+  
   if (*value == FlightSlotCount()) return;
 
   // Boot I/O can still be finishing on the completion worker. Give it time.
@@ -648,6 +653,7 @@ void kernel::io::ConfigureFlightTable() noexcept {
     status = ResizeFlightTable(*value);
     if (status == KernelError::Retry) KE_SCHED_Yield();
   }
+  
   if (status)
     KE_Print("IO: cannot use {} flight slots: {}; keeping {}", *value, status.message(), FlightSlotCount());
   else

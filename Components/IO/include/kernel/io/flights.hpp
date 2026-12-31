@@ -8,7 +8,7 @@
 namespace kernel::io {
 // Starts the async completion worker and opens the flight table. Until this
 // succeeds, every KE_IO_*Async submission fails with NotInitialized.
-kstd::error_code InitFlights() noexcept;
+void InitFlights() noexcept;
 
 // Removal only, after the device gate closed: cancels the device's flights,
 // runs the driver's QuiesceIo, and waits until every earlier flight has been

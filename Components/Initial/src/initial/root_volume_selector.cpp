@@ -16,7 +16,7 @@ int HexDigit(char value) noexcept {
 
 }// namespace
 
-bool ParseVolumeId(kstd::string_view text, uint32_t &id) noexcept {
+bool ParseVolumeId(kstd::string_view text, uint32_t& id) noexcept {
   if (text.size() != 9 || text[4] != '-') return false;
 
   uint32_t parsed = 0;
@@ -31,33 +31,31 @@ bool ParseVolumeId(kstd::string_view text, uint32_t &id) noexcept {
   return true;
 }
 
-Result FindVolumeById(
-    const kstd::list<KObjectPtr<KObject>> &entries,
-    uint32_t id,
-    const KVolumeIdProbe &probe) {
+Result FindVolumeById(const kstd::list<KObjectPtr<KObject>>& entries, uint32_t id,
+                      const KVolumeIdProbe& probe) {
   Result result{};
   if (!probe) {
-    result.code = ResultCode::ProbeError;
+    result.code  = ResultCode::ProbeError;
     result.error = KernelError::InvalidArgument;
     return result;
   }
 
-  for (const auto &entry: entries) {
+  for (const auto& entry: entries) {
     if (!entry || entry->type != KDeviceObject::Type) continue;
-    const KObjectPtr<KDeviceObject> deviceObject(static_cast<KDeviceObject *>(entry.get()));
+    const KObjectPtr deviceObject(static_cast<KDeviceObject*>(entry.get()));
     if (!deviceObject) continue;
     const auto acquired = KE_IO_AcquireDevice(KE_IO_GetObjectDeviceId(*deviceObject));
     if (!acquired || acquired->deviceType != device_type::Volume) continue;
 
-    const auto &device = acquired.Ptr();
+    const auto& device = acquired.Ptr();
     if (!device->driverObject || !device->driverObject->ReadAsync) continue;
 
     uint32_t candidateId = 0;
     const auto candidate = probe(device, candidateId);
     if (!candidate) {
-      result.code = ResultCode::ProbeError;
+      result.code              = ResultCode::ProbeError;
       result.failingDeviceName = deviceObject->name;
-      result.error = candidate.error();
+      result.error             = candidate.error();
       return result;
     }
     if (!*candidate || candidateId != id) continue;
@@ -69,11 +67,12 @@ Result FindVolumeById(
   if (result.matchCount == 1) {
     result.code = ResultCode::Selected;
   } else if (result.matchCount > 1) {
-    result.code = ResultCode::Ambiguous;
+    result.code         = ResultCode::Ambiguous;
     result.deviceObject = nullptr;
   } else {
     result.code = ResultCode::NoMatch;
   }
+
   return result;
 }
 
