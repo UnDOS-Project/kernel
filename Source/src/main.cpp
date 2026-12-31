@@ -142,11 +142,13 @@ UNDOS_KERNEL_API_DEF [[noreturn]] void kernel_core_main(const kernel::BootInfoT&
   HAL_PLATFORM_InitializeSystemTimer();
   HAL_CPU_EnableInterrupts();
   kernel::event::init();
+  
   // Drivers start from the PnP worker; async IO must accept flights first.
   if (const auto status = kernel::io::InitFlights(); status) {
     KE_Print("Failed to initialize async IO: {}", status.message());
     HAL_PLATFORM_Panic("Failed to initialize async IO", __FILE__, __LINE__);
   }
+  
   kernel::pnp::init();
   kernel::resource::init();
   kernel::input::init();
@@ -156,6 +158,7 @@ UNDOS_KERNEL_API_DEF [[noreturn]] void kernel_core_main(const kernel::BootInfoT&
   // Link LocalMachine/CurrentControlSet -> /ControlSet001 as a volatile
   // in-memory symlink (never written to MACHI and preserved across the root
   // volume switch in PromoteBootHive).
+  
   {
     const auto localMachine = KE_CM_OpenRoot("LocalMachine");
     if (!localMachine) {
@@ -222,6 +225,7 @@ UNDOS_KERNEL_API_DEF [[noreturn]] void kernel_core_main(const kernel::BootInfoT&
       KE_Print("Cannot list devices for root UUID: {}", devices.error().message());
       HAL_PLATFORM_Panic("Cannot resolve root UUID selector\r\n", __FILE__, __LINE__);
     }
+    
     const auto result = kernel::root_volume_selector::FindVolumeById(
         *devices, requestedId, filesystem->ProbeVolumeId);
     switch (result.code) {
